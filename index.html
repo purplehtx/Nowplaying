@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Now Playing">
+<meta name="theme-color" content="#000000">
+<title>Now Playing</title>
+<style>
+  :root {
+    --fg: #f4f1ea;
+    --dim: rgba(244,241,234,.62);
+    --faint: rgba(244,241,234,.28);
+    --accent: #6fb2ff;            /* McIntosh-meter blue; overwritten by album colour */
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { height: 100%; background: #000; color: var(--fg); overflow: hidden;
+    font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Helvetica Neue", Helvetica, Arial, sans-serif;
+    -webkit-font-smoothing: antialiased; -webkit-user-select: none; user-select: none;
+    -webkit-tap-highlight-color: transparent; }
+
+  /* Background: blurred album art */
+  #bg, #bg2 { position: fixed; inset: -60px; background-size: cover; background-position: center;
+    filter: blur(60px) saturate(1.3) brightness(.45); transform: scale(1.15);
+    transition: opacity 1.2s ease; }
+  #bg2 { opacity: 0; }
+  #vignette { position: fixed; inset: 0;
+    background: radial-gradient(ellipse at center, rgba(0,0,0,0) 30%, rgba(0,0,0,.65) 100%); }
+
+  /* Main layout */
+  #player { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center;
+    gap: 6vmin; padding: max(5vmin, env(safe-area-inset-top)) max(6vmin, env(safe-area-inset-right))
+      max(5vmin, env(safe-area-inset-bottom)) max(6vmin, env(safe-area-inset-left));
+    transition: opacity .8s ease; }
+  #art { width: 72vmin; height: 72vmin; max-width: 46vw; flex: none; border-radius: 1.2vmin;
+    background: #111 center/cover no-repeat; box-shadow: 0 3vmin 8vmin rgba(0,0,0,.6);
+    transition: opacity .6s ease, filter .6s ease; }
+  #meta { flex: 1; min-width: 0; max-width: 52vw; display: flex; flex-direction: column; gap: 1.6vmin; }
+  #state { font-size: 2.1vmin; letter-spacing: .32em; text-transform: uppercase; color: var(--dim);
+    display: flex; align-items: center; gap: 1.4vmin; }
+  #state .dot { width: 1.2vmin; height: 1.2vmin; border-radius: 50%; background: var(--accent);
+    box-shadow: 0 0 1.6vmin var(--accent); }
+  #title { font-size: 7vmin; font-weight: 700; line-height: 1.08; letter-spacing: -.01em;
+    display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+  #artist { font-size: 4.2vmin; font-weight: 500; color: var(--fg); opacity: .9;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #album { font-size: 3vmin; color: var(--dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  #progress { margin-top: 2.5vmin; }
+  #bar { height: .7vmin; border-radius: .35vmin; background: var(--faint); overflow: hidden; }
+  #fill { height: 100%; width: 0; background: var(--fg); border-radius: inherit; }
+  #times { display: flex; justify-content: space-between; margin-top: 1.2vmin; font-size: 2.2vmin;
+    color: var(--dim); font-variant-numeric: tabular-nums; }
+  #device { margin-top: 1.2vmin; font-size: 2vmin; color: var(--dim); letter-spacing: .08em;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+  .paused #art { filter: grayscale(.5) brightness(.7); }
+  .paused #state .dot { background: var(--dim); box-shadow: none; }
+
+  /* Portrait */
+  @media (orientation: portrait) {
+    #player { flex-direction: column; gap: 5vmin; text-align: center; }
+    #art { width: 80vw; height: 80vw; max-width: 60vh; max-height: 60vh; }
+    #meta { max-width: 88vw; width: 88vw; align-items: stretch; }
+    #state { justify-content: center; }
+    #title { font-size: 6.5vmin; }
+  }
+
+  /* Idle clock */
+  #idle { position: fixed; inset: 0; display: flex; flex-direction: column; align-items: center;
+    justify-content: center; gap: 2vmin; opacity: 0; pointer-events: none; transition: opacity .8s ease; }
+  #clock { font-size: 22vmin; font-weight: 200; letter-spacing: -.02em; font-variant-numeric: tabular-nums;
+    color: rgba(244,241,234,.85); }
+  #idleMsg { font-size: 2.4vmin; letter-spacing: .3em; text-transform: uppercase; color: var(--faint); }
+  body.isIdle #idle { opacity: 1; }
+  body.isIdle #player { opacity: 0; }
+
+  /* Setup / messages */
+  #setup { position: fixed; inset: 0; display: none; align-items: center; justify-content: center;
+    padding: 6vmin; background: #0b0b0b; overflow: auto; }
+  #setup .card { max-width: 640px; width: 100%; font-size: 17px; line-height: 1.5; color: var(--dim); }
+  #setup h1 { color: var(--fg); font-size: 28px; font-weight: 700; margin-bottom: 12px; }
+  #setup ol { margin: 14px 0 18px 22px; }
+  #setup li { margin: 6px 0; }
+  #setup code { background: #1c1c1c; color: var(--fg); padding: 2px 6px; border-radius: 5px;
+    font-size: 15px; word-break: break-all; -webkit-user-select: all; user-select: all; }
+  #setup input { width: 100%; font-size: 18px; padding: 14px; border-radius: 10px; border: 1px solid #333;
+    background: #151515; color: var(--fg); margin: 8px 0 14px; -webkit-user-select: text; user-select: text; }
+  #setup button, #menu button { font-size: 17px; font-weight: 600; padding: 13px 22px; border-radius: 30px;
+    border: 0; background: #1ed760; color: #000; cursor: pointer; }
+  #setup .err { color: #ff7b72; margin-top: 12px; min-height: 1em; }
+  #setup a { color: var(--fg); }
+
+  /* Tap menu */
+  #menu { position: fixed; left: 50%; bottom: max(4vmin, env(safe-area-inset-bottom)); transform: translateX(-50%);
+    display: none; gap: 12px; background: rgba(20,20,20,.85); padding: 12px; border-radius: 40px;
+    -webkit-backdrop-filter: blur(20px); backdrop-filter: blur(20px); }
+  #menu button.secondary { background: #2b2b2b; color: var(--fg); }
+  body.showMenu #menu { display: flex; }
+
+  #toast { position: fixed; top: max(3vmin, env(safe-area-inset-top)); left: 50%; transform: translateX(-50%);
+    font-size: 14px; color: var(--dim); background: rgba(0,0,0,.5); padding: 6px 14px; border-radius: 20px;
+    opacity: 0; transition: opacity .4s; pointer-events: none; }
+</style>
+</head>
+<body class="isIdle">
+  <div id="bg"></div><div id="bg2"></div><div id="vignette"></div>
+
+  <div id="player">
+    <div id="art"></div>
+    <div id="meta">
+      <div id="state"><span class="dot"></span><span id="stateText">Now Playing</span></div>
+      <div id="title"></div>
+      <div id="artist"></div>
+      <div id="album"></div>
+      <div id="progress">
+        <div id="bar"><div id="fill"></div></div>
+        <div id="times"><span id="elapsed">0:00</span><span id="duration">0:00</span></div>
+      </div>
+      <div id="device"></div>
+    </div>
+  </div>
+
+  <div id="idle"><div id="clock"></div><div id="idleMsg">Nothing playing</div></div>
+
+  <div id="menu">
+    <button class="secondary" id="btnFull">Full screen</button>
+    <button class="secondary" id="btnSignOut">Sign out</button>
+    <button class="secondary" id="btnClose">Close</button>
+  </div>
+  <div id="toast"></div>
+
+  <div id="setup">
+    <div class="card">
+      <h1>Now Playing — setup</h1>
+      <p>This page shows what your Spotify account is playing on any device, including your McIntosh. You only do this once per iPad.</p>
+      <ol>
+        <li>Go to <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>, sign in with the Premium account you play music from, and click <b>Create app</b>.</li>
+        <li>Give it any name and description. Under <b>Redirect URIs</b>, paste exactly:<br><code id="redirectShow"></code></li>
+        <li>Under “Which API/SDKs are you planning to use?” tick <b>Web API</b>, then save.</li>
+        <li>Open the app's <b>Settings</b>, copy the <b>Client ID</b> and paste it below. (No Client Secret is needed.)</li>
+      </ol>
+      <input id="clientId" placeholder="Spotify Client ID" autocomplete="off" autocapitalize="off" spellcheck="false">
+      <button id="btnConnect">Connect to Spotify</button>
+      <div class="err" id="setupErr"></div>
+    </div>
+  </div>
+
+<script>
+(function () {
+  "use strict";
+
+  // ---------- Config ----------
+  var SCOPES = "user-read-playback-state user-read-currently-playing";
+  var POLL_PLAYING = 3000;    // ms between checks while music is playing
+  var POLL_IDLE = 10000;      // ms between checks when nothing is playing
+  var POLL_HIDDEN = 30000;    // ms when the page is in the background
+  var IDLE_AFTER_PAUSE = 5 * 60 * 1000; // show clock after 5 minutes paused
+
+  var REDIRECT_URI = location.origin + location.pathname; // the page itself is the callback
+  var LS = {
+    clientId: "np.clientId", access: "np.access", refresh: "np.refresh",
+    expires: "np.expires", verifier: "np.verifier", state: "np.state"
+  };
+
+  // ---------- Storage (wrapped: Safari private mode can throw) ----------
+  function get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function del(k) { try { localStorage.removeItem(k); } catch (e) {} }
+
+  var $ = function (id) { return document.getElementById(id); };
+
+  // ---------- PKCE helpers ----------
+  function randomString(len) {
+    var chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+    var arr = new Uint8Array(len); crypto.getRandomValues(arr);
+    var s = ""; for (var i = 0; i < len; i++) s += chars[arr[i] % chars.length];
+    return s;
+  }
+  function b64url(buf) {
+    var bytes = new Uint8Array(buf), s = "";
+    for (var i = 0; i < bytes.length; i++) s += String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+  }
+  function sha256(str) { return crypto.subtle.digest("SHA-256", new TextEncoder().encode(str)); }
+
+  // ---------- Auth ----------
+  function startLogin(clientId) {
+    var verifier = randomString(64), state = randomString(16);
+    set(LS.verifier, verifier); set(LS.state, state); set(LS.clientId, clientId);
+    return sha256(verifier).then(function (hash) {
+      var p = new URLSearchParams({
+        client_id: clientId, response_type: "code", redirect_uri: REDIRECT_URI,
+        code_challenge_method: "S256", code_challenge: b64url(hash), scope: SCOPES, state: state
+      });
+      location.href = "https://accounts.spotify.com/authorize?" + p.toString();
+    });
+  }
+
+  function tokenRequest(body) {
+    return fetch("https://accounts.spotify.com/api/token", {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body: new URLSearchParams(body).toString()
+    }).then(function (r) {
+      return r.json().then(function (j) {
+        if (!r.ok) { var e = new Error(j.error_description || j.error || ("HTTP " + r.status)); e.status = r.status; e.code = j.error; throw e; }
+        set(LS.access, j.access_token);
+        set(LS.expires, String(Date.now() + (j.expires_in - 60) * 1000));
+        if (j.refresh_token) set(LS.refresh, j.refresh_token); // Spotify rotates refresh tokens
+        return j.access_token;
+      });
+    });
+  }
+
+  function handleCallback() {
+    var q = new URLSearchParams(location.search);
+    if (!q.has("code") && !q.has("error")) return Promise.resolve(false);
+    history.replaceState(null, "", REDIRECT_URI);
+    if (q.get("error")) return Promise.reject(new Error("Spotify said: " + q.get("error")));
+    if (q.get("state") !== get(LS.state)) return Promise.reject(new Error("Login state mismatch — please try again."));
+    return tokenRequest({
+      grant_type: "authorization_code", code: q.get("code"), redirect_uri: REDIRECT_URI,
+      client_id: get(LS.clientId), code_verifier: get(LS.verifier)
+    }).then(function () { del(LS.verifier); del(LS.state); return true; });
+  }
+
+  var refreshing = null;
+  function getToken() {
+    var t = get(LS.access), exp = +get(LS.expires) || 0;
+    if (t && Date.now() < exp) return Promise.resolve(t);
+    if (!get(LS.refresh)) return Promise.reject(Object.assign(new Error("not signed in"), { auth: true }));
+    if (!refreshing) {
+      refreshing = tokenRequest({ grant_type: "refresh_token", refresh_token: get(LS.refresh), client_id: get(LS.clientId) })
+        .catch(function (e) {
+          if (e.code === "invalid_grant" || e.status === 400) { signOut(true); e.auth = true; }
+          throw e;
+        })
+        .then(function (t) { refreshing = null; return t; }, function (e) { refreshing = null; throw e; });
+    }
+    return refreshing;
+  }
+
+  function signOut(keepClientId) {
+    [LS.access, LS.refresh, LS.expires, LS.verifier, LS.state].forEach(del);
+    if (!keepClientId) del(LS.clientId);
+  }
+
+  // ---------- UI ----------
+  function showSetup(msg) {
+    stopPolling();
+    $("setup").style.display = "flex";
+    $("redirectShow").textContent = REDIRECT_URI;
+    $("clientId").value = get(LS.clientId) || "";
+    $("setupErr").textContent = msg || "";
+  }
+
+  function fmt(ms) {
+    ms = Math.max(0, ms || 0);
+    var s = Math.floor(ms / 1000), m = Math.floor(s / 60), h = Math.floor(m / 60);
+    s = s % 60;
+    if (h) return h + ":" + String(m % 60).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+    return m + ":" + String(s).padStart(2, "0");
+  }
+
+  var toastTimer;
+  function toast(msg) {
+    var t = $("toast"); t.textContent = msg; t.style.opacity = 1;
+    clearTimeout(toastTimer); toastTimer = setTimeout(function () { t.style.opacity = 0; }, 3000);
+  }
+
+  // Swap background images with a cross-fade
+  var bgFront = "bg", currentArt = "";
+  function setArt(url) {
+    if (url === currentArt) return;
+    currentArt = url;
+    var img = new Image();
+    img.onload = function () {
+      $("art").style.backgroundImage = url ? "url('" + url + "')" : "none";
+      var back = bgFront === "bg" ? "bg2" : "bg";
+      $(back).style.backgroundImage = url ? "url('" + url + "')" : "none";
+      $(back).style.opacity = 1; $(bgFront).style.opacity = 0; bgFront = back;
+      pickAccent(img);
+    };
+    img.crossOrigin = "anonymous";
+    img.src = url;
+  }
+
+  // Use a bright-ish colour from the cover for the "playing" dot
+  function pickAccent(img) {
+    try {
+      var c = document.createElement("canvas"); c.width = c.height = 24;
+      var x = c.getContext("2d"); x.drawImage(img, 0, 0, 24, 24);
+      var d = x.getImageData(0, 0, 24, 24).data, best = null, bestScore = -1;
+      for (var i = 0; i < d.length; i += 4) {
+        var r = d[i], g = d[i + 1], b = d[i + 2];
+        var max = Math.max(r, g, b), min = Math.min(r, g, b), sat = max ? (max - min) / max : 0;
+        var score = sat * 0.7 + (max / 255) * 0.3;
+        if (max > 90 && score > bestScore) { bestScore = score; best = [r, g, b]; }
+      }
+      if (best) document.documentElement.style.setProperty("--accent", "rgb(" + best.join(",") + ")");
+    } catch (e) { /* cross-origin canvas may be blocked; keep default */ }
+  }
+
+  // ---------- Playback state ----------
+  var np = null;           // last known item info
+  var lastFetchAt = 0;     // when progress_ms was measured
+  var pausedSince = 0;
+
+  function render(data) {
+    if (!data || !data.item) {
+      np = null; document.body.classList.add("isIdle");
+      $("idleMsg").textContent = data && data.currently_playing_type === "ad" ? "Advertisement" : "Nothing playing";
+      return;
+    }
+    var it = data.item, isEp = it.type === "episode";
+    var images = isEp ? (it.images || (it.show && it.show.images) || []) : ((it.album && it.album.images) || []);
+    var artUrl = images.length ? images[0].url : "";
+    var artists = isEp ? (it.show ? it.show.name : "") : (it.artists || []).map(function (a) { return a.name; }).join(", ");
+    var album = isEp ? (it.show ? it.show.publisher : "") : (it.album ? it.album.name + (it.album.release_date ? "  ·  " + it.album.release_date.slice(0, 4) : "") : "");
+
+    np = { id: it.id, duration: it.duration_ms, progress: data.progress_ms || 0, playing: !!data.is_playing };
+    lastFetchAt = Date.now();
+
+    $("title").textContent = it.name;
+    $("artist").textContent = artists;
+    $("album").textContent = album;
+    $("duration").textContent = fmt(it.duration_ms);
+    $("stateText").textContent = data.is_playing ? "Now Playing" : "Paused";
+    $("device").textContent = data.device && data.device.name ? "▸ " + data.device.name : "";
+    document.body.classList.toggle("paused", !data.is_playing);
+    setArt(artUrl);
+
+    if (data.is_playing) pausedSince = 0;
+    else if (!pausedSince) pausedSince = Date.now();
+    document.body.classList.toggle("isIdle", !data.is_playing && Date.now() - pausedSince > IDLE_AFTER_PAUSE);
+    tick();
+  }
+
+  // Smooth progress between polls
+  function tick() {
+    if (!np) return;
+    var p = np.progress + (np.playing ? Date.now() - lastFetchAt : 0);
+    p = Math.min(p, np.duration);
+    $("fill").style.width = (np.duration ? (p / np.duration) * 100 : 0) + "%";
+    $("elapsed").textContent = fmt(p);
+  }
+  setInterval(tick, 500);
+
+  function updateClock() {
+    var d = new Date();
+    $("clock").textContent = d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }).replace(/\s?[AP]M$/i, "");
+  }
+  setInterval(updateClock, 1000); updateClock();
+
+  // ---------- Polling ----------
+  var pollTimer = null, polling = false;
+  function stopPolling() { polling = false; clearTimeout(pollTimer); }
+  function schedule(ms) { clearTimeout(pollTimer); if (polling) pollTimer = setTimeout(poll, ms); }
+
+  function nextDelay() {
+    if (document.hidden) return POLL_HIDDEN;
+    if (!np || !np.playing) return POLL_IDLE;
+    // If the track is about to end, check right after it does so the change is near-instant
+    var remaining = np.duration - (np.progress + (Date.now() - lastFetchAt));
+    if (remaining > 300 && remaining < POLL_PLAYING) return remaining + 400;
+    return POLL_PLAYING;
+  }
+
+  function poll() {
+    if (!polling) return;
+    getToken().then(function (token) {
+      return fetch("https://api.spotify.com/v1/me/player?additional_types=track,episode", {
+        headers: { Authorization: "Bearer " + token }
+      });
+    }).then(function (r) {
+      if (r.status === 204) { render(null); return schedule(nextDelay()); }
+      if (r.status === 401) { del(LS.access); return schedule(1000); }
+      if (r.status === 429) {
+        var wait = (+r.headers.get("Retry-After") || 30) * 1000;
+        toast("Spotify asked us to slow down — retrying in " + Math.round(wait / 1000) + "s");
+        return schedule(wait);
+      }
+      if (r.status === 403) {
+        return r.text().then(function (t) {
+          showSetup("Spotify refused access (403). If this app is in Development Mode, make sure the Spotify account you signed in with is the app owner's account or is listed under the app's User Management. " + t);
+        });
+      }
+      if (!r.ok) { toast("Spotify error " + r.status); return schedule(POLL_IDLE); }
+      return r.json().then(function (j) { render(j); schedule(nextDelay()); });
+    }).catch(function (e) {
+      if (e && e.auth) return showSetup("Please connect your Spotify account.");
+      toast("Connection problem — retrying");
+      schedule(POLL_IDLE);
+    });
+  }
+
+  function startPolling() { $("setup").style.display = "none"; polling = true; poll(); }
+
+  // ---------- Keep the screen awake ----------
+  var wakeLock = null;
+  function requestWake() {
+    if (!("wakeLock" in navigator) || document.hidden) return;
+    navigator.wakeLock.request("screen").then(function (l) { wakeLock = l; }).catch(function () {});
+  }
+
+  document.addEventListener("visibilitychange", function () {
+    if (!document.hidden) { requestWake(); if (polling) poll(); }
+  });
+
+  // ---------- Controls ----------
+  $("btnConnect").addEventListener("click", function () {
+    var id = $("clientId").value.trim();
+    if (!/^[0-9a-f]{32}$/i.test(id)) { $("setupErr").textContent = "That doesn't look like a Client ID (32 letters and numbers)."; return; }
+    startLogin(id).catch(function (e) { $("setupErr").textContent = e.message; });
+  });
+
+  $("player").addEventListener("click", function () { document.body.classList.toggle("showMenu"); requestWake(); });
+  $("idle").addEventListener("click", function () { document.body.classList.toggle("showMenu"); requestWake(); });
+  $("idle").style.pointerEvents = "auto";
+  $("btnClose").addEventListener("click", function (e) { e.stopPropagation(); document.body.classList.remove("showMenu"); });
+  $("btnSignOut").addEventListener("click", function (e) {
+    e.stopPropagation(); document.body.classList.remove("showMenu"); signOut(true); showSetup("Signed out.");
+  });
+  $("btnFull").addEventListener("click", function (e) {
+    e.stopPropagation(); document.body.classList.remove("showMenu");
+    var el = document.documentElement, fs = el.requestFullscreen || el.webkitRequestFullscreen;
+    if (fs) { try { fs.call(el); } catch (err) {} } else toast("On iPad: Share → Add to Home Screen for full screen");
+  });
+
+  // ---------- Boot ----------
+  var isLoopback = /^http:\/\/(127\.0\.0\.1|\[::1\])(:\d+)?$/.test(location.origin);
+  if (location.protocol !== "https:" && !isLoopback) {
+    showSetup("");
+    $("setup").querySelector(".card").innerHTML =
+      "<h1>This page needs a web address</h1>" +
+      "<p>It's being opened as a local file or preview (address: <code>" + (location.href || "none").replace(/</g, "&lt;") + "</code>), " +
+      "and Spotify only lets you sign in from a real <b>https://</b> page.</p>" +
+      "<p>Upload this file to a free host such as GitHub Pages or Netlify Drop, then open the https:// address it gives you in Safari. " +
+      "This screen will then show the exact Redirect URI to register with Spotify.</p>";
+    return;
+  }
+  if (!window.crypto || !crypto.subtle) {
+    showSetup("This page must be opened over https:// (or http://127.0.0.1) for Spotify login to work.");
+    return;
+  }
+  handleCallback().then(function () {
+    if (get(LS.refresh) || get(LS.access)) { requestWake(); startPolling(); }
+    else showSetup();
+  }).catch(function (e) { showSetup(e.message); });
+})();
+</script>
+</body>
+</html>
