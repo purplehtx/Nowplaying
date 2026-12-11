@@ -159,7 +159,12 @@
   var POLL_HIDDEN = 30000;    // ms when the page is in the background
   var IDLE_AFTER_PAUSE = 5 * 60 * 1000; // show clock after 5 minutes paused
 
-  var REDIRECT_URI = location.origin + location.pathname; // the page itself is the callback
+  // The page itself is the callback. Always drop "index.html" so /app/ and /app/index.html use one URI.
+  var REDIRECT_URI = location.origin + location.pathname.replace(/index\.html$/i, "");
+  if (!/\/$/.test(REDIRECT_URI) && !/\.[a-z0-9]+$/i.test(REDIRECT_URI)) REDIRECT_URI += "/";
+  if (location.origin + location.pathname !== REDIRECT_URI && location.protocol === "https:" && !location.search) {
+    location.replace(REDIRECT_URI); // normalise the address so it always matches
+  }
   var LS = {
     clientId: "np.clientId", access: "np.access", refresh: "np.refresh",
     expires: "np.expires", verifier: "np.verifier", state: "np.state"
